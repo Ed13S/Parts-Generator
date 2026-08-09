@@ -1209,7 +1209,7 @@ function resetLayout(view){
   state.pinPos[view] = state.pins.map((p,i)=> defaults[i] || {x:.5,y:.5});
   renderStage(view);
   refreshComposedSvg(view);
-  setStatus(`${view} pins reset to a default left/right layout — drag any that need fine-tuning, or try 🤖 AI-Detect Pins if you've uploaded a real photo/diagram.`, "status-ok");
+  setStatus(`${view} pins reset to a default left/right layout — drag any that need fine-tuning, or try 👁️‍🗨️ AI-Detect Pins if you've uploaded a real photo/diagram.`, "status-ok");
 }
 
 /* ---------- AI-vision pin detection: actually looks at the artwork ---------- */
@@ -1459,7 +1459,7 @@ function renderSvgGrid(){
         <button class="mini secondary" onclick="event.stopPropagation();togglePasteSvg('${view}')">⌘ Paste SVG Code</button>
         ${view==='schematic' ? `<button class="mini secondary" onclick="event.stopPropagation();useStandardSchematicSymbol()">▭ Standard Symbol</button>` : ""}
         ${view!=='icon' ? `<button class="mini secondary" onclick="event.stopPropagation();resetLayout('${view}')">↺ Default Layout</button>` : ""}
-        ${view!=='icon' ? `<button class="mini secondary" onclick="event.stopPropagation();aiAutoPlacePins('${view}')">🤖 AI-Detect Pins</button>` : ""}
+        ${view!=='icon' ? `<button class="mini secondary" onclick="event.stopPropagation();aiAutoPlacePins('${view}')"> 👁️‍🗨️ AI-Detect Pins</button>` : ""}
       </div>
       <div id="pasteSvgWrap-${view}" style="display:none;margin-top:10px">
         <textarea id="pasteSvgInput-${view}" rows="5" placeholder="Paste raw <svg>...</svg> markup here"></textarea>
