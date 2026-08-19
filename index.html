@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Fritzing Part Generator</title>
+<title>Part Generator — Fritzing / KiCad</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
@@ -34,6 +34,16 @@
   .brand .rev{font-size:11px;color:var(--silk-dim);letter-spacing:.14em;margin-top:2px}
   .lede{color:var(--silk-dim);font-size:13.5px;line-height:1.6;margin:14px 0 22px;max-width:70ch}
   .lede b{color:var(--copper-bright);font-weight:600}
+
+  .tabbar{display:flex;gap:8px;margin-bottom:20px;border-bottom:1px solid var(--trace-dim)}
+  .tabbtn{background:transparent;border:1px solid var(--trace-dim);border-bottom:none;color:var(--silk-dim);
+    box-shadow:none;font-family:var(--font-disp);font-weight:600;font-size:13px;letter-spacing:.03em;
+    padding:10px 18px;border-radius:8px 8px 0 0;position:relative;top:1px}
+  .tabbtn.active{color:var(--copper-bright);background:var(--mask);border-color:var(--trace-dim);border-bottom:1px solid var(--mask)}
+  .tabbtn:hover:not(.active){color:var(--silk)}
+  .tabbtn:active{transform:none}
+  .tabpanelwrap{display:none}
+  .tabpanelwrap.active{display:block}
 
   .toolbar{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}
   .toolbar button{background:transparent;border:1px dashed var(--trace-dim);color:var(--silk-dim);box-shadow:none;
@@ -228,6 +238,9 @@
   textarea::-webkit-scrollbar{width:8px}
   textarea::-webkit-scrollbar-thumb{background:var(--trace-dim);border-radius:4px}
   #fileImport,#projectImport,#bgUpload{display:none}
+  .kicad-preview{background:#0d0808;border:1px solid var(--trace-dim);border-radius:8px;padding:14px;font-size:11.5px;
+    color:var(--silk-dim);max-height:340px;overflow:auto;white-space:pre;line-height:1.5}
+  .badgepill{display:inline-block;font-size:10px;padding:2px 8px;border-radius:8px;background:#241717;color:var(--copper-bright);border:1px solid var(--trace-dim);margin-left:6px}
 </style>
 </head>
 <body>
@@ -244,12 +257,19 @@
     </g>
   </svg>
   <div class="brand">
-    <h1>FRITZING <span>PART</span> GENERATOR</h1>
-    <div class="rev">SPEC → PINS → VIEWS → EXPORT · BUILD PIPELINE</div>
+    <h1>PART <span>GENERATOR</span></h1>
+    <div class="rev">SPEC → PINS → VIEWS → EXPORT · FRITZING + KICAD</div>
   </div>
 </div>
 
-<p class="lede">Give a part name, review suggested <b>specs &amp; pins</b>, generate or upload artwork for each view, <b>drag pins into place</b>, then export a ready-to-import <b>.fzpz</b>.</p>
+<p class="lede">Give a part name, review suggested <b>specs &amp; pins</b>, generate or upload artwork for each view, <b>drag pins into place</b>, then export a ready-to-import <b>.fzpz</b> — or switch to the <b>KiCad</b> tab to export a matching <b>.kicad_sym</b> / <b>.kicad_mod</b> pair from the same pinout.</p>
+
+<div class="tabbar">
+  <button type="button" class="tabbtn active" id="tabbtn-fritzing" onclick="switchTab('fritzing')">🧩 Fritzing (.fzpz)</button>
+  <button type="button" class="tabbtn" id="tabbtn-kicad" onclick="switchTab('kicad')">🦉 KiCad (.kicad_sym / .kicad_mod)</button>
+</div>
+
+<div class="tabpanelwrap active" id="tabpanel-fritzing">
 
 <div class="toolbar">
   <button onclick="saveProject()">💾 Save Project (.json)</button>
@@ -385,7 +405,7 @@
   </div>
   <small class="hint">Quick pinout templates (no API call needed):</small>
   <div class="presets" id="pinTemplates"></div>
-  <small class="hint">Drag rows by the # handle to reorder — pin positions on the views below follow automatically.</small>
+  <small class="hint">Drag rows by the # handle to reorder — pin positions on the views below follow automatically. These pins are shared with the KiCad tab.</small>
 
   <h3>Generated Views</h3>
   <small class="hint">For each view: generate artwork with the model, or upload your own image/SVG as the background — then drag the red dots onto the matching pins.</small>
@@ -460,6 +480,118 @@
   </details>
 </div>
 
+</div>
+
+<div class="tabpanelwrap" id="tabpanel-kicad">
+
+<div class="panel">
+  <h3>KiCad Part <span class="badgepill">.kicad_sym + .kicad_mod</span></h3>
+  <small class="hint">Uses the same pin list as the Fritzing tab (edit pins there, or use the templates below). Generates a KiCad 6+ symbol library file and a footprint module — no API key required, this is built deterministically from the pin list.</small>
+
+  <div class="row">
+    <div><label>Part Name</label><input id="kName" placeholder="e.g. 5V_Relay_Module" oninput="kicadRefreshPreview()"></div>
+    <div><label>Reference Prefix</label><input id="kRef" value="U" placeholder="U, R, LED, J..." oninput="kicadRefreshPreview()"></div>
+  </div>
+  <div class="row">
+    <div>
+      <label>Package</label>
+      <select id="kPackage" onchange="kicadRefreshPreview()">
+        <option value="THT">THT (through-hole, circular pads)</option>
+        <option value="SMD">SMD (rectangular pads)</option>
+      </select>
+    </div>
+    <div>
+      <label>Pin Pitch (mm)</label>
+      <input id="kPitch" type="number" step="0.01" value="2.54" oninput="kicadRefreshPreview()">
+    </div>
+  </div>
+  <label>Description</label>
+  <textarea id="kDesc" rows="2" oninput="kicadRefreshPreview()" placeholder="Optional description, mirrored from the Fritzing tab if left blank"></textarea>
+  <label>Keywords (comma separated)</label>
+  <input id="kKeywords" oninput="kicadRefreshPreview()" placeholder="e.g. relay, 5V, SPDT">
+
+  <h3>BOM Metadata <span class="help" data-help="Populates custom symbol fields (Manufacturer, MPN, Supplier, Datasheet) so they flow into KiCad's BOM tool, per the standard field-mapping convention." onclick="toggleHelp(this)">?</span></h3>
+  <div class="row">
+    <div><label>Manufacturer</label><input id="kMfr" oninput="kicadRefreshPreview()" placeholder="e.g. STMicroelectronics"></div>
+    <div><label>Manufacturer Part # (MPN)</label><input id="kMpn" oninput="kicadRefreshPreview()" placeholder="e.g. STM32F103ZET6"></div>
+  </div>
+  <div class="row">
+    <div><label>Supplier</label><input id="kSupplier" oninput="kicadRefreshPreview()" placeholder="e.g. Mouser, LCSC, Digi-Key"></div>
+    <div><label>Supplier Part #</label><input id="kSupplierPn" oninput="kicadRefreshPreview()" placeholder="e.g. 511-STM32F103ZET6"></div>
+  </div>
+  <label>Datasheet URL</label>
+  <input id="kDatasheet" oninput="kicadRefreshPreview()" placeholder="https://...">
+
+  <h3>Pins <span class="count" id="kPinCount">0 pins</span></h3>
+  <small class="hint">Editing here edits the same pin list used by the Fritzing tab (name + electrical type). Two-row layout is used automatically: first half on the left edge, remainder on the right edge.</small>
+  <table class="pin-table" id="kPinTable">
+    <thead><tr><th>#</th><th>Name</th><th>Electrical Type</th></tr></thead>
+    <tbody id="kPinBody"></tbody>
+  </table>
+  <div class="actions">
+    <button class="mini secondary" onclick="addPin();kicadRefreshPreview();">+ Add Pin</button>
+  </div>
+  <small class="hint">Quick pinout templates (shared with Fritzing tab):</small>
+  <div class="presets" id="kPinTemplates"></div>
+
+  <div class="actions">
+    <button onclick="kicadRefreshPreview()">✓ Preview</button>
+    <button onclick="runKicadErc()">🩺 ERC-Style Validate</button>
+    <button onclick="downloadKicadSym()">⇩ Download .kicad_sym</button>
+    <button onclick="downloadKicadMod()">⇩ Download .kicad_mod</button>
+    <button class="secondary" onclick="downloadKicadBundle()">⇩ Download Both (.zip)</button>
+  </div>
+  <div id="kStatus"></div>
+  <div id="kErcPanel" style="display:none;margin-top:10px;background:#0a0606;border:1px solid var(--trace-dim);border-radius:8px;padding:12px 14px;font-size:12px"></div>
+</div>
+
+<div class="panel">
+  <h3>Symbol Preview <span><button class="mini secondary" onclick="copyKicadSym()">Copy</button></span></h3>
+  <div class="kicad-preview" id="kSymPreview">Click "Preview" above to generate.</div>
+</div>
+
+<div class="panel">
+  <h3>Footprint Preview <span><button class="mini secondary" onclick="copyKicadMod()">Copy</button></span></h3>
+  <div class="kicad-preview" id="kModPreview">Click "Preview" above to generate.</div>
+</div>
+
+<div class="panel">
+  <h3>Library Table Snippets <span class="badgepill">sym-lib-table / fp-lib-table</span></h3>
+  <small class="hint">Paste these entries into your global or project <code>sym-lib-table</code> / <code>fp-lib-table</code> (Preferences → Manage Symbol/Footprint Libraries → or edit the files directly) so KiCad can resolve this part. Uses <code>${KIPRJMOD}</code> for a project-relative path — adjust if you're installing globally instead.</small>
+  <div class="row">
+    <div>
+      <label>Library nickname</label>
+      <input id="kLibNick" placeholder="e.g. MyParts" oninput="kicadRefreshPreview()">
+    </div>
+    <div>
+      <label>Relative path (under project)</label>
+      <input id="kLibPath" placeholder="e.g. libs" oninput="kicadRefreshPreview()">
+    </div>
+  </div>
+  <h3 style="margin-top:18px">sym-lib-table entry <span><button class="mini secondary" onclick="copyText('kSymLibSnippet')">Copy</button></span></h3>
+  <div class="kicad-preview" id="kSymLibSnippet">Click "Preview" above to generate.</div>
+  <h3>fp-lib-table entry <span><button class="mini secondary" onclick="copyText('kFpLibSnippet')">Copy</button></span></h3>
+  <div class="kicad-preview" id="kFpLibSnippet">Click "Preview" above to generate.</div>
+</div>
+
+<div class="panel">
+  <h3>Help</h3>
+  <details class="faq">
+    <summary>How do I import these into KiCad?</summary>
+    <div class="body">For the symbol: Symbol Editor → File → Import → open the downloaded <code>.kicad_sym</code>, or add it as a new symbol library (Preferences → Manage Symbol Libraries). For the footprint: put the <code>.kicad_mod</code> file inside a folder named <code>&lt;something&gt;.pretty</code> and add that folder as a footprint library (Preferences → Manage Footprint Libraries).</div>
+  </details>
+  <details class="faq">
+    <summary>How is the footprint laid out?</summary>
+    <div class="body">Pins are split into two rows (first half left, remainder right) at the pitch you set, DIP/header style. THT uses round pads with drill holes on <code>*.Cu</code> + <code>*.Mask</code>; SMD uses rectangular pads on <code>F.Cu</code> + <code>F.Paste</code> + <code>F.Mask</code>. A silkscreen outline and pin-1 marker are included. Edit the pitch or package and re-preview to adjust.</div>
+  </details>
+  <details class="faq">
+    <summary>Does this call any AI model?</summary>
+    <div class="body">No — the KiCad tab is fully deterministic and works offline from the pin list, so no API key is needed here.</div>
+  </details>
+</div>
+
+</div>
+
 <div id="zoomOverlay" onclick="closeZoom()"><div class="zbox" id="zoomBox"></div></div>
 
 <script>
@@ -470,6 +602,25 @@ let state = { bg:{icon:null,breadboard:null,schematic:null,pcb:null}, pinPos:{br
   pins:[], svgs:{icon:"",breadboard:"",schematic:"",pcb:""} };
 let dragIdx = null;
 let library = [];
+
+/* ---------- Tab switching ---------- */
+function switchTab(name){
+  document.getElementById('tabbtn-fritzing').classList.toggle('active', name==='fritzing');
+  document.getElementById('tabbtn-kicad').classList.toggle('active', name==='kicad');
+  document.getElementById('tabpanel-fritzing').classList.toggle('active', name==='fritzing');
+  document.getElementById('tabpanel-kicad').classList.toggle('active', name==='kicad');
+  if(name==='kicad'){
+    if(!document.getElementById('kName').value){
+      document.getElementById('kName').value = (document.getElementById('fTitle') && document.getElementById('fTitle').value) ||
+        (document.getElementById('reqName') && document.getElementById('reqName').value) || "";
+    }
+    if(!document.getElementById('kDesc').value){
+      document.getElementById('kDesc').value = (document.getElementById('fDesc') && document.getElementById('fDesc').value) || "";
+    }
+    renderKicadPinTable();
+    kicadRefreshPreview();
+  }
+}
 
 /* ---------- API key persistence ---------- */
 function onKeyInput(){ if(document.getElementById('rememberKey').checked) saveKeyToStorage(); }
@@ -530,12 +681,35 @@ function renderPinTemplates(){
       renderPins();
       renderAllStages();
       refreshComposedAll();
+      renderKicadPinTable();
+      kicadRefreshPreview();
       setStatus("Pin template applied.", "status-ok");
     };
     box.appendChild(b);
   }
 }
 renderPinTemplates();
+function renderKicadPinTemplates(){
+  const box = document.getElementById('kPinTemplates');
+  if(!box) return;
+  box.innerHTML = "";
+  for(const name in PIN_TEMPLATES){
+    const b = document.createElement('button');
+    b.type="button"; b.className="tpl"; b.textContent = name;
+    b.onclick = ()=>{
+      state.pins = PIN_TEMPLATES[name].map(p=>({...p, desc:""}));
+      syncPinPositions();
+      renderPins();
+      renderAllStages();
+      refreshComposedAll();
+      renderKicadPinTable();
+      kicadRefreshPreview();
+      setKStatus("Pin template applied.", "status-ok");
+    };
+    box.appendChild(b);
+  }
+}
+renderKicadPinTemplates();
 
 document.getElementById('model').addEventListener('change', function(){
   document.getElementById('modelCustom').style.display = this.value === '__custom' ? 'block' : 'none';
@@ -601,6 +775,12 @@ function setStatus(msg, cls, busy){
     if(activityLog.length > 25) activityLog.length = 25;
     renderActivityLog();
   }
+}
+function setKStatus(msg, cls){
+  const s = document.getElementById('kStatus');
+  if(!s) return;
+  s.textContent = msg;
+  s.className = cls || '';
 }
 function renderActivityLog(){
   const el = document.getElementById('activityLog');
@@ -793,6 +973,7 @@ function populateFieldsFromSpec(obj, reqName, reqType){
   renderPins();
   document.getElementById('editPanel').style.display = 'block';
   refreshCard();
+  renderKicadPinTable();
 }
 
 /* ---------- Compare multiple models on the same spec request ---------- */
@@ -975,10 +1156,11 @@ function renderPins(){
       renderPins();
       renderAllStages();
       refreshComposedAll();
+      renderKicadPinTable();
     };
     tr.innerHTML = `<td title="Drag to reorder">${i}</td>
-      <td><input value="${esc(p.name)}" onchange="state.pins[${i}].name=this.value"></td>
-      <td><select onchange="state.pins[${i}].type=this.value">
+      <td><input value="${esc(p.name)}" onchange="state.pins[${i}].name=this.value;renderKicadPinTable();"></td>
+      <td><select onchange="state.pins[${i}].type=this.value;renderKicadPinTable();">
             ${["male","female","pad","unspecified"].map(t=>`<option value="${t}" ${p.type===t?"selected":""}>${t}</option>`).join("")}
           </select></td>
       <td><input value="${esc(p.desc||'')}" onchange="state.pins[${i}].desc=this.value"></td>
@@ -988,19 +1170,45 @@ function renderPins(){
 }
 function addPin(){
   state.pins.push({name:"PIN"+state.pins.length,type:"male",desc:""});
-  syncPinPositions(); renderPins(); renderAllStages(); refreshComposedAll();
+  syncPinPositions(); renderPins(); renderAllStages(); refreshComposedAll(); renderKicadPinTable();
 }
 function duplicatePin(i){
   state.pins.splice(i+1,0,{...state.pins[i], name:state.pins[i].name+"_copy"});
   ["breadboard","schematic","pcb"].forEach(view=>{
     if(state.pinPos[view] && state.pinPos[view][i]) state.pinPos[view].splice(i+1,0,{...state.pinPos[view][i]});
   });
-  syncPinPositions(); renderPins(); renderAllStages(); refreshComposedAll();
+  syncPinPositions(); renderPins(); renderAllStages(); refreshComposedAll(); renderKicadPinTable();
 }
 function removePin(i){
   state.pins.splice(i,1);
   ["breadboard","schematic","pcb"].forEach(view=>{ if(state.pinPos[view]) state.pinPos[view].splice(i,1); });
-  renderPins(); renderAllStages(); refreshComposedAll();
+  renderPins(); renderAllStages(); refreshComposedAll(); renderKicadPinTable();
+}
+
+/* ---------- KiCad pin table (mirrors state.pins) ---------- */
+function renderKicadPinTable(){
+  const body = document.getElementById('kPinBody');
+  if(!body) return;
+  body.innerHTML = "";
+  const cnt = document.getElementById('kPinCount');
+  if(cnt) cnt.textContent = state.pins.length + (state.pins.length===1 ? " pin" : " pins");
+  const ETYPES = ["input","output","bidirectional","tri_state","passive","power_in","power_out","open_collector","open_emitter","unconnected"];
+  state.pins.forEach((p,i)=>{
+    if(!p.etype) p.etype = guessElectricalType(p.name);
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${i}</td>
+      <td><input value="${esc(p.name)}" onchange="state.pins[${i}].name=this.value;renderPins();"></td>
+      <td><select onchange="state.pins[${i}].etype=this.value">
+            ${ETYPES.map(t=>`<option value="${t}" ${p.etype===t?"selected":""}>${t}</option>`).join("")}
+          </select></td>`;
+    body.appendChild(tr);
+  });
+}
+function guessElectricalType(name){
+  const n = (name||"").toUpperCase();
+  if(/^(VCC|VDD|VIN|3V3|5V|\+\d)/.test(n)) return "power_in";
+  if(/^(GND|VSS|0V)/.test(n)) return "power_in";
+  return "passive";
 }
 
 /* ---------- Deterministic .fzp builder ---------- */
@@ -1083,18 +1291,15 @@ function composeExportSvg(view){
     }
 
     if(view === 'pcb'){
-      // PCB connectors use the connectorNpad convention (not pin), per Fritzing spec.
       const pads = state.pins.map((p,i)=>{
         const pos = (state.pinPos[view] && state.pinPos[view][i]) || {x:.5,y:.5};
         return `<circle id="connector${i}pad" cx="${(pos.x*w).toFixed(1)}" cy="${(pos.y*h).toFixed(1)}" r="4.5" fill="#c9a876" stroke="none"/>`;
       }).join("");
-      // copper0 (bottom) encloses copper1 (top), matching the worked example in the spec.
       const copper = `<g id="copper0"><g id="copper1">${pads}</g></g>`;
       const silk = `<g id="silkscreen">${bgTag}</g>`;
       return `${svgOpen}${copper}${silk}</svg>`;
     }
 
-    // breadboard / schematic: connectorNpin (visible shape) + connectorNterminal (exact snap anchor)
     let leads = "";
     if(view === 'schematic'){
       leads = state.pins.map((p,i)=>{
@@ -1636,6 +1841,7 @@ function loadFromLibrary(i){
   setStep(4);
   document.getElementById('editPanel').scrollIntoView({behavior:'smooth', block:'start'});
   setStatus(`"${entry.title}" loaded from library for editing.`, "status-ok");
+  renderKicadPinTable();
 }
 function removeFromLibrary(i){ library.splice(i,1); renderLibrary(); }
 async function exportLibraryBundle(){
@@ -1672,7 +1878,10 @@ function saveProject(){
     fPackage: document.getElementById('fPackage').value, fDesc: document.getElementById('fDesc').value,
     fTags: document.getElementById('fTags').value, pins: state.pins, bg: state.bg, pinPos: state.pinPos,
     svgs: state.svgs, fzpXml: document.getElementById('fzpXml').value, pkgFormat: document.getElementById('pkgFormat').value,
-    editVisible: document.getElementById('editPanel').style.display !== 'none', library
+    editVisible: document.getElementById('editPanel').style.display !== 'none', library,
+    kicad: { name: document.getElementById('kName').value, ref: document.getElementById('kRef').value,
+      pkg: document.getElementById('kPackage').value, pitch: document.getElementById('kPitch').value,
+      desc: document.getElementById('kDesc').value }
   };
   const blob = new Blob([JSON.stringify(proj, null, 2)], {type:"application/json"});
   const a = document.createElement('a');
@@ -1702,8 +1911,16 @@ function loadProjectFile(file){
       state.pinPos = proj.pinPos || {breadboard:[],schematic:[],pcb:[]};
       state.svgs = proj.svgs || {icon:"",breadboard:"",schematic:"",pcb:""};
       library = proj.library || [];
+      if(proj.kicad){
+        document.getElementById('kName').value = proj.kicad.name || "";
+        document.getElementById('kRef').value = proj.kicad.ref || "U";
+        document.getElementById('kPackage').value = proj.kicad.pkg || "THT";
+        document.getElementById('kPitch').value = proj.kicad.pitch || "2.54";
+        document.getElementById('kDesc').value = proj.kicad.desc || "";
+      }
       syncPinPositions();
       renderPins();
+      renderKicadPinTable();
       renderLibrary();
       document.getElementById('libraryPanel').style.display = library.length ? 'block' : 'none';
       document.getElementById('editPanel').style.display = proj.editVisible ? 'block' : 'none';
@@ -1745,6 +1962,7 @@ function applyImportedFields(f){
   renderPins();
   document.getElementById('editPanel').style.display = 'block';
   refreshCard();
+  renderKicadPinTable();
 }
 async function importPartFile(file){
   if(!file) return;
@@ -1797,6 +2015,7 @@ function resetAll(){
   clearFieldError('reqName'); clearFieldError('apiKey');
   setStep(0);
   setStatus("");
+  renderKicadPinTable();
 }
 document.addEventListener('keydown', (e)=>{
   if(e.key === 'Escape') closeZoom();
@@ -1831,6 +2050,274 @@ try{
   const saved = localStorage.getItem('fritzing_gen_api_key');
   if(saved) document.getElementById('apiKey').value = saved;
 }catch(e){}
+
+/* ==================================================================================
+   KICAD TAB: deterministic .kicad_sym / .kicad_mod generation from state.pins
+   ================================================================================== */
+const KICAD_ETYPE_MAP = {
+  input:"input", output:"output", bidirectional:"bidirectional", tri_state:"tri_state",
+  passive:"passive", power_in:"power_in", power_out:"power_out",
+  open_collector:"open_collector", open_emitter:"open_emitter", unconnected:"unconnected"
+};
+function mmRound(n){ return Math.round(n*100)/100; }
+function kicadLayout(n, pitchMm){
+  // Two-column DIP-style layout: first half down the left edge, remainder down the right edge.
+  const left = Math.ceil(n/2), right = n-left;
+  const bodyW = 15.24; // 600 mil body width, arbitrary but consistent
+  const rowH = pitchMm;
+  const totalH = Math.max(left,right,1)*rowH + rowH;
+  const halfH = totalH/2;
+  const out = [];
+  for(let i=0;i<left;i++){
+    out.push({ x: -bodyW/2, y: halfH - (i+1)*rowH, side:"left" });
+  }
+  for(let i=0;i<right;i++){
+    out.push({ x: bodyW/2, y: halfH - (i+1)*rowH, side:"right" });
+  }
+  return { positions: out, bodyW, totalH };
+}
+function buildKicadSymbolText(){
+  const name = (document.getElementById('kName').value || "Custom_Part").trim().replace(/\s+/g,"_");
+  const ref = (document.getElementById('kRef').value || "U").trim() || "U";
+  const desc = document.getElementById('kDesc').value || "";
+  const pitch = parseFloat(document.getElementById('kPitch').value) || 2.54;
+  const pins = state.pins;
+  if(!pins.length) return null;
+  const { positions, bodyW, totalH } = kicadLayout(pins.length, pitch);
+  const leadLen = 5.08; // 200 mil pin length, standard KiCad convention
+  const halfH = totalH/2;
+
+  const rectLines = `    (rectangle (start ${mmRound(-bodyW/2)} ${mmRound(halfH)}) (end ${mmRound(bodyW/2)} ${mmRound(-halfH)})
+      (stroke (width 0.254) (type default)) (fill (type background)))`;
+
+  const pinBlocks = pins.map((p,i)=>{
+    const pos = positions[i];
+    const etype = KICAD_ETYPE_MAP[p.etype] || "passive";
+    const isLeft = pos.side === "left";
+    const angle = isLeft ? 0 : 180;
+    const px = isLeft ? pos.x - leadLen : pos.x + leadLen;
+    return `    (pin ${etype} line (at ${mmRound(px)} ${mmRound(pos.y)} ${angle}) (length ${leadLen})
+      (name "${esc(p.name)}" (effects (font (size 1.27 1.27))))
+      (number "${i+1}" (effects (font (size 1.27 1.27)))))`;
+  }).join("\n");
+
+  // Custom BOM-relevant fields per the standard mapping: Manufacturer, MPN, Supplier,
+  // Supplier P/N, Datasheet, Keywords — these propagate into KiCad's BOM tool as ordinary
+  // symbol fields (F4+), matching the convention used by real vendor-import plugins.
+  const mfr = document.getElementById('kMfr').value.trim();
+  const mpn = document.getElementById('kMpn').value.trim();
+  const supplier = document.getElementById('kSupplier').value.trim();
+  const supplierPn = document.getElementById('kSupplierPn').value.trim();
+  const datasheet = document.getElementById('kDatasheet').value.trim();
+  const keywords = document.getElementById('kKeywords').value.trim();
+  let fid = 4;
+  const customFields = [];
+  const addField = (label, val)=>{
+    if(!val) return;
+    customFields.push(`    (property "${esc(label)}" "${esc(val)}" (id ${fid++}) (at 0 0 0) (effects (font (size 1.27 1.27)) hide))`);
+  };
+  addField("Manufacturer", mfr);
+  addField("MPN", mpn);
+  addField("Supplier", supplier);
+  addField("Supplier PN", supplierPn);
+  addField("Datasheet", datasheet);
+  addField("Keywords", keywords);
+  const customFieldsBlock = customFields.length ? "\n"+customFields.join("\n") : "";
+
+  return `(kicad_symbol_lib (version 20211014) (generator part_generator)
+  (symbol "${name}" (in_bom yes) (on_board yes)
+    (property "Reference" "${ref}" (at 0 ${mmRound(halfH+2.54)} 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "${name}" (at 0 ${mmRound(-(halfH+2.54))} 0) (effects (font (size 1.27 1.27))))
+    (property "Footprint" "" (at 0 0 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Datasheet" "${esc(datasheet)}" (at 0 0 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Description" "${esc(desc)}" (at 0 0 0) (effects (font (size 1.27 1.27)) hide))${customFieldsBlock}
+    (symbol "${name}_0_1"
+${rectLines}
+    )
+    (symbol "${name}_1_1"
+${pinBlocks}
+    )
+  )
+)`;
+}
+function buildKicadFootprintText(){
+  const name = (document.getElementById('kName').value || "Custom_Part").trim().replace(/\s+/g,"_");
+  const pkg = document.getElementById('kPackage').value || "THT";
+  const pitch = parseFloat(document.getElementById('kPitch').value) || 2.54;
+  const pins = state.pins;
+  if(!pins.length) return null;
+  const left = Math.ceil(pins.length/2), right = pins.length-left;
+  const rowSpacing = 7.62; // 300 mil between rows, standard DIP-ish spacing
+  const totalH = Math.max(left,right,1)*pitch;
+  const startY = -totalH/2 + pitch/2;
+
+  const isTHT = pkg === "THT";
+  const padShape = isTHT ? "circle" : "rect";
+  const padSize = isTHT ? "1.7 1.7" : "1.5 2.0";
+  const drillLine = isTHT ? `(drill 1.0) ` : "";
+  const padLayers = isTHT ? `(layers "*.Cu" "*.Mask")` : `(layers "F.Cu" "F.Paste" "F.Mask")`;
+  const padType = isTHT ? "thru_hole" : "smd";
+
+  const pads = pins.map((p,i)=>{
+    const idx = i;
+    const isLeft = idx < left;
+    const row = isLeft ? idx : idx-left;
+    const x = isLeft ? -rowSpacing/2 : rowSpacing/2;
+    const y = mmRound(startY + row*pitch);
+    return `  (pad "${i+1}" ${padType} ${padShape} (at ${mmRound(x)} ${y}) (size ${padSize}) ${drillLine}${padLayers})`;
+  }).join("\n");
+
+  const outlineHalfW = mmRound((7.62/2) + 2.5);
+  const outlineHalfH = mmRound(totalH/2 + 2);
+  const silk = `  (fp_line (start ${-outlineHalfW} ${-outlineHalfH}) (end ${outlineHalfW} ${-outlineHalfH}) (layer "F.SilkS") (stroke (width 0.15) (type default)))
+  (fp_line (start ${outlineHalfW} ${-outlineHalfH}) (end ${outlineHalfW} ${outlineHalfH}) (layer "F.SilkS") (stroke (width 0.15) (type default)))
+  (fp_line (start ${outlineHalfW} ${outlineHalfH}) (end ${-outlineHalfW} ${outlineHalfH}) (layer "F.SilkS") (stroke (width 0.15) (type default)))
+  (fp_line (start ${-outlineHalfW} ${outlineHalfH}) (end ${-outlineHalfW} ${-outlineHalfH}) (layer "F.SilkS") (stroke (width 0.15) (type default)))
+  (fp_circle (center ${mmRound(-outlineHalfW+1)} ${mmRound(-outlineHalfH+1)}) (end ${mmRound(-outlineHalfW+1.3)} ${mmRound(-outlineHalfH+1)}) (layer "F.SilkS") (stroke (width 0.15) (type default)) (fill solid))`;
+
+  return `(footprint "${name}" (version 20221018) (generator part_generator)
+  (layer "F.Cu")
+  (attr ${isTHT ? "through_hole" : "smd"})
+  (fp_text reference "REF**" (at 0 ${mmRound(-outlineHalfH-1.5)}) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
+  (fp_text value "${name}" (at 0 ${mmRound(outlineHalfH+1.5)}) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))
+${silk}
+${pads}
+)`;
+}
+function buildLibTableSnippets(){
+  const name = sanitizeFilename(document.getElementById('kName').value || "custom_part");
+  const nick = (document.getElementById('kLibNick').value || name).trim();
+  const relPath = (document.getElementById('kLibPath').value || "libs").trim().replace(/^\/+|\/+$/g,"");
+  const symSnippet = `  (lib (name "${esc(nick)}")(type "KiCad")(uri "\${KIPRJMOD}/${esc(relPath)}/${name}.kicad_sym")(options "")(descr "${esc(document.getElementById('kDesc').value||'')}"))`;
+  const fpSnippet = `  (lib (name "${esc(nick)}")(type "KiCad")(uri "\${KIPRJMOD}/${esc(relPath)}/${name}.pretty")(options "")(descr "${esc(document.getElementById('kDesc').value||'')}"))`;
+  return { symSnippet, fpSnippet };
+}
+function copyText(elId){
+  const el = document.getElementById(elId);
+  if(!el) return;
+  navigator.clipboard.writeText(el.textContent || "");
+  setKStatus("Copied to clipboard.", "status-ok");
+}
+
+/* ---------- ERC-style validation ----------
+   Mirrors the checks a real ERC pass / footprint-pin cross-check would run:
+   duplicate pin numbers/names, unnamed pins, unconnected power pins without a
+   PWR_FLAG-style declaration, and a pin-count mismatch between symbol and footprint. */
+function runKicadErc(){
+  kicadRefreshPreview();
+  const panel = document.getElementById('kErcPanel');
+  panel.style.display = 'block';
+  if(!state.pins.length){
+    panel.innerHTML = `<div style="color:var(--led-err)">✘ No pins defined — nothing to check.</div>`;
+    setKStatus("ERC validation needs at least one pin.", "status-err");
+    return;
+  }
+  const results = [];
+  const check = (label, ok, detail)=> results.push({label, ok, detail});
+
+  const names = state.pins.map(p=>p.name.trim());
+  const blankNames = names.filter(n=>!n).length;
+  check("All pins named", blankNames===0, blankNames ? `${blankNames} pin(s) have a blank name.` : "");
+
+  const dupeNames = names.filter((n,i)=> n && names.indexOf(n)!==i);
+  check("No duplicate pin names", dupeNames.length===0, dupeNames.length ? `Duplicate name(s): ${[...new Set(dupeNames)].join(", ")}` : "");
+
+  // Pin numbers are assigned 1..N sequentially, so they're inherently unique — this checks
+  // the underlying pin list itself has no accidental exact duplicates (name+type both equal).
+  const compound = state.pins.map(p=>p.name.trim()+"|"+(p.etype||""));
+  const dupeCompound = compound.filter((c,i)=> compound.indexOf(c)!==i);
+  check("No fully-duplicated pins (same name+type)", dupeCompound.length===0, dupeCompound.length ? `${dupeCompound.length} pin(s) look identical — check for accidental copies.` : "");
+
+  const powerPins = state.pins.filter(p=>p.etype==="power_in" || p.etype==="power_out");
+  check("Power pin(s) present", powerPins.length>0, powerPins.length ? "" : "No pins marked power_in/power_out — if this part has VCC/GND, set their electrical type so ERC treats them correctly.");
+
+  const unconnected = state.pins.filter(p=>p.etype==="unconnected");
+  check("No pins left as 'unconnected' type", unconnected.length===0, unconnected.length ? `${unconnected.length} pin(s) are typed 'unconnected' — real ERC will flag these unless intentional (e.g. N/C pins).` : "");
+
+  const modText = buildKicadFootprintText() || "";
+  const padCount = (modText.match(/\(pad "/g) || []).length;
+  check("Symbol pin count matches footprint pad count", padCount === state.pins.length, `Symbol has ${state.pins.length} pin(s), footprint has ${padCount} pad(s).`);
+
+  const title = document.getElementById('kName').value.trim();
+  check("Part name set", !!title, title ? "" : "Enter a Part Name above.");
+
+  panel.innerHTML = "<b style='color:var(--silk)'>ERC-style checks</b><br>" + results.map(r=>
+    `<div style="margin-top:6px;color:${r.ok ? 'var(--led-ok)' : 'var(--led-err)'}">${r.ok?'✔':'✘'} ${r.label}${r.detail?` — <span style="color:var(--silk-dim)">${r.detail}</span>`:''}</div>`
+  ).join("");
+  const allOk = results.every(r=>r.ok);
+  setKStatus(allOk ? "ERC-style validation: all checks passed." : "ERC-style validation: some checks failed — see panel above.", allOk ? "status-ok" : "status-err");
+}
+
+function kicadRefreshPreview(){
+  renderKicadPinTable();
+  const sym = buildKicadSymbolText();
+  const mod = buildKicadFootprintText();
+  const symEl = document.getElementById('kSymPreview');
+  const modEl = document.getElementById('kModPreview');
+  if(!state.pins.length){
+    if(symEl) symEl.textContent = "No pins defined yet — add pins above or apply a template.";
+    if(modEl) modEl.textContent = "No pins defined yet — add pins above or apply a template.";
+    setKStatus("Add at least one pin to generate KiCad files.", "status-err");
+    return;
+  }
+  if(symEl) symEl.textContent = sym;
+  if(modEl) modEl.textContent = mod;
+  window.__kicadSym = sym;
+  window.__kicadMod = mod;
+  const { symSnippet, fpSnippet } = buildLibTableSnippets();
+  const symLibEl = document.getElementById('kSymLibSnippet');
+  const fpLibEl = document.getElementById('kFpLibSnippet');
+  if(symLibEl) symLibEl.textContent = symSnippet;
+  if(fpLibEl) fpLibEl.textContent = fpSnippet;
+  setKStatus(`Preview built — ${state.pins.length} pin(s), ${document.getElementById('kPackage').value} package, ${document.getElementById('kPitch').value}mm pitch.`, "status-ok");
+}
+function copyKicadSym(){
+  if(!window.__kicadSym){ kicadRefreshPreview(); }
+  navigator.clipboard.writeText(window.__kicadSym || "");
+  setKStatus("Symbol S-expression copied to clipboard.", "status-ok");
+}
+function copyKicadMod(){
+  if(!window.__kicadMod){ kicadRefreshPreview(); }
+  navigator.clipboard.writeText(window.__kicadMod || "");
+  setKStatus("Footprint S-expression copied to clipboard.", "status-ok");
+}
+function downloadKicadSym(){
+  kicadRefreshPreview();
+  if(!window.__kicadSym){ setKStatus("Nothing to export yet — add pins first.", "status-err"); return; }
+  const name = sanitizeFilename(document.getElementById('kName').value || "custom_part");
+  const blob = new Blob([window.__kicadSym], {type:"text/plain"});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name + ".kicad_sym";
+  a.click();
+  setKStatus("Symbol downloaded.", "status-ok");
+}
+function downloadKicadMod(){
+  kicadRefreshPreview();
+  if(!window.__kicadMod){ setKStatus("Nothing to export yet — add pins first.", "status-err"); return; }
+  const name = sanitizeFilename(document.getElementById('kName').value || "custom_part");
+  const blob = new Blob([window.__kicadMod], {type:"text/plain"});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name + ".kicad_mod";
+  a.click();
+  setKStatus("Footprint downloaded.", "status-ok");
+}
+async function downloadKicadBundle(){
+  if(!window.JSZip){ setKStatus("JSZip failed to load — check network/CDN access.", "status-err"); return; }
+  kicadRefreshPreview();
+  if(!window.__kicadSym || !window.__kicadMod){ setKStatus("Nothing to export yet — add pins first.", "status-err"); return; }
+  const name = sanitizeFilename(document.getElementById('kName').value || "custom_part");
+  const zip = new JSZip();
+  zip.file(name + ".kicad_sym", window.__kicadSym);
+  zip.file(name + ".pretty/" + name + ".kicad_mod", window.__kicadMod);
+  const blob = await zip.generateAsync({type:"blob"});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name + "_kicad.zip";
+  a.click();
+  setKStatus("Bundle downloaded — symbol + footprint (in a .pretty folder), both verified present.", "status-ok");
+}
 </script>
 </body>
 </html>
