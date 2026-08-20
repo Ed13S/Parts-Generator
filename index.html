@@ -241,6 +241,20 @@
   .kicad-preview{background:#0d0808;border:1px solid var(--trace-dim);border-radius:8px;padding:14px;font-size:11.5px;
     color:var(--silk-dim);max-height:340px;overflow:auto;white-space:pre;line-height:1.5}
   .badgepill{display:inline-block;font-size:10px;padding:2px 8px;border-radius:8px;background:#241717;color:var(--copper-bright);border:1px solid var(--trace-dim);margin-left:6px}
+
+/* ---------- AI Preview / Diff UI ---------- */
+.ai-preview-panel{margin-top:14px;border:1px solid var(--trace);background:#0c0707;border-radius:8px;padding:12px;display:none}
+.ai-preview-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.ai-preview-head h4{margin:0;font-family:var(--font-disp);font-size:15px}
+.ai-preview-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.ai-preview-card{border:1px solid var(--trace-dim);border-radius:7px;overflow:hidden;background:#120909}
+.ai-preview-card h5{margin:0;padding:7px 9px;border-bottom:1px solid var(--trace-dim);font-size:11px;text-transform:uppercase;letter-spacing:.08em}
+.ai-preview-card .preview-body{min-height:180px;padding:10px;display:flex;align-items:center;justify-content:center}
+.ai-preview-card img{max-width:100%;max-height:280px;object-fit:contain}
+.ai-change-list{margin:10px 0 0;padding-left:18px;color:var(--silk-dim);font-size:11px}
+.ai-preview-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.ai-pending-badge{font-size:10px;padding:3px 7px;border:1px solid var(--copper-dim);border-radius:999px;color:var(--copper-bright)}
+@media(max-width:800px){.ai-preview-grid{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -402,6 +416,7 @@
   </table>
   <div class="actions">
     <button class="mini secondary" onclick="addPin()">+ Add Pin</button>
+    <button class="mini secondary" id="aiPinsBtn" onclick="aiGeneratePins()">✨ AI Generate / Repair Pins</button>
   </div>
   <small class="hint">Quick pinout templates (no API call needed):</small>
   <div class="presets" id="pinTemplates"></div>
@@ -435,7 +450,20 @@
     </div>
   </div>
   <div class="actions">
-    <button id="aiEditBtn" onclick="applyAiEdit()">✎ Apply AI Edit</button>
+    <button id="aiPreviewBtn" onclick="previewAiEdit()">👁 Preview AI Changes</button>
+    <button class="secondary" id="aiEditBtn" onclick="applyAiEdit()">✓ Apply AI Edit</button>
+  </div>
+  <div class="ai-preview-panel" id="aiPreviewPanel">
+    <div class="ai-preview-head">
+      <h4>AI Change Preview <span class="ai-pending-badge" id="aiPreviewBadge">PENDING</span></h4>
+      <button class="mini secondary" onclick="rejectAiPreview()">✕ Reject</button>
+    </div>
+    <div class="ai-preview-grid" id="aiPreviewGrid"></div>
+    <ul class="ai-change-list" id="aiChangeList"></ul>
+    <div class="ai-preview-actions">
+      <button id="aiApplyPreviewBtn" onclick="applyAiPreview()">✓ Apply Previewed Changes</button>
+      <button class="mini secondary" onclick="rejectAiPreview()">Keep Current Version</button>
+    </div>
   </div>
 
   <h3>Raw .fzp XML <span><button class="mini secondary" onclick="copyXml()">Copy</button> <button class="mini secondary" onclick="rebuildXmlFromFields()">Rebuild from fields</button></span></h3>
@@ -599,7 +627,8 @@ const VIEWS = ["icon","breadboard","schematic","pcb"];
 const STAGE_DIM = { icon:[120,120], breadboard:[320,320], schematic:[320,260], pcb:[380,260] };
 
 let state = { bg:{icon:null,breadboard:null,schematic:null,pcb:null}, pinPos:{breadboard:[],schematic:[],pcb:[]},
-  pins:[], svgs:{icon:"",breadboard:"",schematic:"",pcb:""} };
+  pins:[], svgs:{icon:"",breadboard:"",schematic:"",pcb:""}, rawArt:{icon:"",breadboard:"",schematic:"",pcb:""},
+  aiPending:null, aiHistory:[] };
 let dragIdx = null;
 let library = [];
 
@@ -1418,40 +1447,72 @@ function resetLayout(view){
 }
 
 /* ---------- AI-vision pin detection: actually looks at the artwork ---------- */
-async function aiAutoPlacePins(view){
+async function aiAutoPlacePins(view, silent=false){
   const key = document.getElementById('apiKey').value.trim();
   const model = getModel();
-  if(!key){ markFieldError('apiKey', true); setStatus("Enter your OpenRouter API key.", "status-err"); return; }
-  if(!state.bg[view]){ setStatus(`No artwork on the ${view} view yet — generate or upload one first.`, "status-err"); return; }
-  if(model === '__auto_free'){ setStatus("AI-Detect Pins needs a vision-capable model — pick GPT-4o or Claude 3.5 Sonnet from the Model dropdown (free models usually can't see images).", "status-err"); return; }
+  if(!key){ markFieldError('apiKey', true); if(!silent) setStatus("Enter your OpenRouter API key.", "status-err"); return false; }
+  if(!state.bg[view]){ if(!silent) setStatus(`No artwork on the ${view} view yet — generate or upload one first.`, "status-err"); return false; }
+  if(model === '__auto_free'){ if(!silent) setStatus("AI pin detection needs a vision-capable model. Pick a vision-capable OpenRouter model.", "status-err"); return false; }
 
-  setStatus(`Looking at the ${view} artwork to locate pins...`, "status-busy", true);
+  if(!silent) setStatus(`AI is locating ${state.pins.length} pins on the ${view} preview...`, "status-busy", true);
   try{
-    const pinList = state.pins.map((p,i)=>`${i}: ${p.name}`).join(", ");
-    const sys = `You are looking at a component diagram/photo for a Fritzing part view ("${view}"). The image is exactly
-${STAGE_DIM[view][0]} x ${STAGE_DIM[view][1]} pixels (that coordinate system, top-left origin). Identify the pixel
-location of each of these named pins/pads as they actually appear in the image: ${pinList}.
-Respond ONLY with raw JSON: an array of {"index": <pin index number above>, "x": <0-1 fraction of image width>, "y": <0-1 fraction of image height>}.
-If a pin genuinely isn't visible/labeled in the image, make your best reasonable estimate based on typical layout for this kind of part rather than omitting it — the array must have exactly ${state.pins.length} entries.`;
-    const raw = await callModelWithImage(sys, `Locate these pins: ${pinList}`, state.bg[view], key, model);
+    const pinList = state.pins.map((p,i)=>`${i}: ${p.name} [${p.type}] — ${p.desc||''}`).join("\n");
+    const sys = `You are an EDA/Fritzing pin-placement assistant. Analyze the supplied component artwork for the "${view}" view.
+The image coordinate system is top-left origin and normalized x/y are 0..1.
+Locate EVERY listed pin. Return ONLY valid JSON: [{"index":0,"x":0.1,"y":0.5,"confidence":0.0,"reason":"brief"}].
+There must be exactly ${state.pins.length} entries, one per pin index. Never invent a pin index.
+For schematic view, infer sensible attachment points on the symbol body edge when connector lines are not drawn.
+For PCB/breadboard, prefer the visible physical pad/lead/connection location.
+Keep pin positions separated enough to remain usable. If a location cannot be seen, provide your best engineering estimate and confidence below 0.5.`;
+    const raw = await callModelWithImage(sys, `Pin list:\n${pinList}`, state.bg[view], key, model);
     const cleaned = stripFence(raw, "json");
     let arr;
-    try{ arr = JSON.parse(cleaned); }
-    catch(e){ throw new Error("Model didn't return valid JSON. Raw response: " + cleaned.slice(0,200)); }
-
+    try{ arr = JSON.parse(cleaned); }catch(e){ throw new Error("Model didn't return valid pin JSON: " + cleaned.slice(0,300)); }
+    if(!Array.isArray(arr)) throw new Error("Pin detector returned a non-array response.");
     const newPos = state.pins.map((p,i)=>{
-      const match = arr.find(a => a.index === i);
-      if(match && typeof match.x === 'number' && typeof match.y === 'number'){
-        return { x: Math.min(1,Math.max(0,match.x)), y: Math.min(1,Math.max(0,match.y)) };
-      }
+      const match = arr.find(a => Number(a.index) === i);
+      if(match && Number.isFinite(Number(match.x)) && Number.isFinite(Number(match.y)))
+        return {x:Math.min(1,Math.max(0,Number(match.x))), y:Math.min(1,Math.max(0,Number(match.y)))};
       return (state.pinPos[view] && state.pinPos[view][i]) || {x:.5,y:.5};
     });
     state.pinPos[view] = newPos;
-    renderStage(view);
-    refreshComposedSvg(view);
-    const foundCount = arr.filter(a => state.pins[a.index]).length;
-    setStatus(`AI placed ${foundCount}/${state.pins.length} pins based on the actual artwork — double-check and drag to correct any misses.`, "status-ok");
-  }catch(e){ setStatus("AI pin detection failed: "+e.message, "status-err"); }
+    renderStage(view); refreshComposedSvg(view);
+    const foundCount = arr.filter(a => Number.isInteger(Number(a.index)) && state.pins[Number(a.index)]).length;
+    if(!silent) setStatus(`AI placed ${foundCount}/${state.pins.length} pins on ${view}. Review the red markers before export.`, "status-ok");
+    return true;
+  }catch(e){ if(!silent) setStatus("AI pin detection failed: "+e.message, "status-err"); return false; }
+}
+
+/* Generate/rebuild the complete pin list from the part request using structured AI JSON. */
+async function aiGeneratePins(){
+  const key=document.getElementById('apiKey').value.trim();
+  const model=getModel();
+  const name=(document.getElementById('fTitle').value||document.getElementById('reqName').value).trim();
+  const type=(document.getElementById('fFamily').value||document.getElementById('reqType').value).trim();
+  const notes=(document.getElementById('reqNotes').value||document.getElementById('fDesc').value).trim();
+  const btn=document.getElementById('aiPinsBtn');
+  if(!key){markFieldError('apiKey',true);setStatus("Enter your OpenRouter API key.","status-err");return;}
+  if(!name){setStatus("Enter a part name first.","status-err");return;}
+  btn.disabled=true;
+  try{
+    setStatus("AI is generating and checking the pinout...","status-busy",true);
+    const current=state.pins.map((p,i)=>({number:i+1,name:p.name,type:p.type,description:p.desc}));
+    const sys=`You are an electronics component pinout specialist. Generate the most likely real pinout for the named part.
+Return ONLY valid JSON with keys: pins (array), confidence (0..1), notes (array).
+Each pins entry MUST be {"number":"...","name":"...","type":"male|female|pad","description":"..."}.
+Use actual published/common pin naming where known. Do not fabricate unusual pins. Preserve a current pin only when it is plausibly correct.
+If the exact part is ambiguous, state the ambiguity in notes and choose the most common variant.`;
+    const raw=stripFence(await callModel(sys,`Part: ${name}\nType/category: ${type}\nNotes: ${notes}\nCurrent pins (may be empty): ${JSON.stringify(current)}`,key,model),"json");
+    const obj=JSON.parse(raw);
+    if(!Array.isArray(obj.pins)||!obj.pins.length) throw new Error("AI returned no pins.");
+    const before=state.pins;
+    state.pins=obj.pins.map(p=>({name:String(p.name||p.number||"PIN"),type:["male","female","pad"].includes(p.type)?p.type:"pad",desc:String(p.description||"")}));
+    syncPinPositions(); renderPins(); rebuildXmlFromFields(); refreshComposedAll();
+    const note=(obj.notes||[]).join(" ");
+    state.aiHistory.push({kind:"pins",before,after:state.pins.map(p=>({...p})),notes:obj.notes||[]});
+    setStatus(`AI generated ${state.pins.length} pins${obj.confidence!=null?` (confidence ${Math.round(obj.confidence*100)}%)`:""}. ${note}`,"status-ok");
+  }catch(e){setStatus("AI pin generation failed: "+e.message,"status-err");}
+  finally{btn.disabled=false;}
 }
 
 let uploadTargetView = null;
@@ -1527,58 +1588,108 @@ async function generateArtworkForView(view, key, model, editInstruction){
   renderStage(view);
   refreshComposedSvg(view);
   refreshCard();
+  // Automatically place pins after every newly generated artwork.
+  if(view !== 'icon' && state.pins.length) await aiAutoPlacePins(view, true);
 }
 /* ---------- AI Edit (natural-language edits after generation) ---------- */
-async function applyAiEdit(){
-  const key = document.getElementById('apiKey').value.trim();
-  const model = getModel();
-  const instruction = document.getElementById('editPrompt').value.trim();
-  const scope = document.getElementById('editScope').value;
-  const btn = document.getElementById('aiEditBtn');
-
-  clearFieldError('apiKey');
-  if(!key){ markFieldError('apiKey', true); setStatus("Enter your OpenRouter API key.", "status-err"); return; }
-  if(!instruction){ setStatus("Describe what should change first.", "status-err"); return; }
-
-  btn.disabled = true;
+function getCurrentSpec(){
+  return {
+    title:document.getElementById('fTitle').value,
+    description:document.getElementById('fDesc').value,
+    family:document.getElementById('fFamily').value,
+    package:document.getElementById('fPackage').value,
+    tags:document.getElementById('fTags').value.split(',').map(t=>t.trim()).filter(Boolean),
+    pins:state.pins.map(p=>({name:p.name,type:p.type,description:p.desc}))
+  };
+}
+function showAiPreview(kind, beforeHtml, afterHtml, changes){
+  const panel=document.getElementById('aiPreviewPanel');
+  document.getElementById('aiPreviewGrid').innerHTML=`<div class="ai-preview-card"><h5>Current</h5><div class="preview-body">${beforeHtml}</div></div><div class="ai-preview-card"><h5>AI Proposed</h5><div class="preview-body">${afterHtml}</div></div>`;
+  document.getElementById('aiChangeList').innerHTML=(changes||[]).map(c=>`<li>${esc(c)}</li>`).join('') || '<li>AI proposed changes are ready for review.</li>';
+  panel.style.display='block';
+  panel.dataset.kind=kind;
+  document.getElementById('aiPreviewBadge').textContent='PENDING';
+  panel.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+function rejectAiPreview(){
+  state.aiPending=null;
+  const panel=document.getElementById('aiPreviewPanel');
+  if(panel) panel.style.display='none';
+  setStatus('AI preview rejected — current version kept.','status-ok');
+}
+async function previewAiEdit(){
+  const key=document.getElementById('apiKey').value.trim();
+  const model=getModel();
+  const instruction=document.getElementById('editPrompt').value.trim();
+  const scope=document.getElementById('editScope').value;
+  const btn=document.getElementById('aiPreviewBtn');
+  if(!key){markFieldError('apiKey',true);setStatus('Enter your OpenRouter API key.','status-err');return;}
+  if(!instruction){setStatus('Describe what should change first.','status-err');return;}
+  btn.disabled=true;
   try{
-    if(scope === 'meta'){
-      setStatus("Applying edit to metadata & pins...", "status-busy", true);
-      const current = {
-        title: document.getElementById('fTitle').value,
-        description: document.getElementById('fDesc').value,
-        family: document.getElementById('fFamily').value,
-        package: document.getElementById('fPackage').value,
-        tags: document.getElementById('fTags').value.split(",").map(t=>t.trim()).filter(Boolean),
-        pins: state.pins.map(p=>({name:p.name, type:p.type, description:p.desc}))
-      };
-      const sys = `You edit Fritzing part specs based on a user instruction. You are given the CURRENT spec as JSON
-and a requested change. Respond ONLY with the FULL UPDATED JSON object (same shape: title, description, family,
-package, tags array, pins array of {name,type,description}). Keep everything not affected by the instruction
-unchanged. Do not drop pins unless explicitly asked to remove them.`;
-      const raw = stripFence(await callModel(sys, `Current spec:\n${JSON.stringify(current)}\n\nRequested change: ${instruction}`, key, model), "json");
-      let updated;
-      try{ updated = JSON.parse(raw); }
-      catch(parseErr){ throw new Error("Model didn't return valid JSON (try a different model). Raw response: " + raw.slice(0,200)); }
-      populateFieldsFromSpec(updated, updated.title, updated.family);
-      rebuildXmlFromFields();
-      renderAllStages();
-      refreshComposedAll();
-      setStatus("Metadata & pins updated. Note: artwork wasn't regenerated — use an artwork scope if pin changes need reflecting visually.", "status-ok");
-    } else if(scope === 'all_art'){
-      for(const view of VIEWS){
-        setStatus(`Applying edit to ${view} artwork...`, "status-busy", true);
-        await generateArtworkForView(view, key, model, instruction);
+    if(scope==='meta'){
+      setStatus('AI is preparing a metadata/pin preview...','status-busy',true);
+      const current=getCurrentSpec();
+      const sys=`Edit the CURRENT Fritzing part spec according to the instruction. Return ONLY valid JSON with the same shape: title, description, family, package, tags array, pins array of {name,type,description}. Keep unaffected values unchanged. Do not remove pins unless explicitly requested.`;
+      const raw=stripFence(await callModel(sys,`CURRENT SPEC:\n${JSON.stringify(current)}\n\nINSTRUCTION:\n${instruction}`,key,model),'json');
+      const updated=JSON.parse(raw);
+      state.aiPending={kind:'meta',updated,instruction,before:current};
+      const beforePins=current.pins.map((p,i)=>`${i+1}. ${p.name}`).join('<br>');
+      const afterPins=(updated.pins||[]).map((p,i)=>`${i+1}. ${esc(p.name)}`).join('<br>');
+      showAiPreview('meta',`<div style="text-align:left;font-size:11px"><b>${esc(current.title)}</b><br>${beforePins}</div>`,`<div style="text-align:left;font-size:11px"><b>${esc(updated.title||current.title)}</b><br>${afterPins}</div>`,['Metadata/pin JSON generated without changing the current part.','Review the proposed pin names/types before applying.']);
+    }else{
+      const views=scope==='all_art'?VIEWS:[scope];
+      const proposals={};
+      const changes=[];
+      for(const view of views){
+        setStatus(`AI is preparing a ${view} artwork preview...`,'status-busy',true);
+        const title=document.getElementById('fTitle').value;
+        let sys;
+        if(view==='icon') sys=`Generate/edit a clean Fritzing icon SVG for "${title}". Output ONLY raw valid SVG. Preserve existing artwork unless the instruction requires a change.`;
+        else if(view==='schematic') sys=`Generate/edit a clean EDA schematic SVG for "${title}". Use a simple body; do not draw connector pins because the application overlays them. Output ONLY raw valid SVG.`;
+        else if(view==='pcb') sys=`Generate/edit a clean PCB silkscreen SVG for "${title}". Do not draw copper pads; the application overlays connection markers. Output ONLY raw valid SVG.`;
+        else sys=`Generate/edit a recognizable breadboard-view SVG for "${title}". Do not draw connector pins; the application overlays them. Output ONLY raw valid SVG.`;
+        const existing=(state.rawArt&&state.rawArt[view])||'';
+        const user=`Part: ${title}\nEXISTING SVG:\n${existing||'(none)'}\n\nREQUESTED CHANGE:\n${instruction}`;
+        proposals[view]=stripFence(await callModel(sys,user,key,model),'svg|xml');
+        changes.push(`${view}: proposed artwork update based on “${instruction}”.`);
       }
-      setStatus("Edit applied to all artwork views.", "status-ok");
-    } else {
-      setStatus(`Applying edit to ${scope} artwork...`, "status-busy", true);
-      await generateArtworkForView(scope, key, model, instruction);
-      setStatus(`${scope} artwork updated.`, "status-ok");
+      state.aiPending={kind:'art',proposals,instruction,scope};
+      const first=views[0];
+      const before=state.bg[first]?`<img src="${state.bg[first]}" alt="Current ${first}">`:'<span>No current artwork</span>';
+      const after=`<img src="${svgTextToDataUri(proposals[first])}" alt="AI proposed ${first}">`;
+      showAiPreview('art',before,after,changes);
     }
+    setStatus('AI preview ready — nothing has been applied yet.','status-ok');
+  }catch(e){setStatus('AI preview failed: '+e.message,'status-err');}
+  finally{btn.disabled=false;}
+}
+async function applyAiPreview(){
+  if(!state.aiPending){setStatus('No AI preview is waiting to be applied.','status-err');return;}
+  const pending=state.aiPending;
+  try{
+    if(pending.kind==='meta'){
+      populateFieldsFromSpec(pending.updated,pending.updated.title,pending.updated.family);
+      rebuildXmlFromFields(); renderAllStages(); refreshComposedAll();
+    }else if(pending.kind==='art'){
+      for(const view of Object.keys(pending.proposals)){
+        const svg=pending.proposals[view];
+        state.rawArt[view]=svg; state.bg[view]=svgTextToDataUri(svg);
+        renderStage(view); refreshComposedSvg(view);
+        if(view!=='icon' && state.pins.length) await aiAutoPlacePins(view,true);
+      }
+      refreshCard();
+    }
+    state.aiHistory.push(pending); state.aiPending=null;
+    document.getElementById('aiPreviewPanel').style.display='none';
     validateAll();
-  }catch(e){ setStatus("Error: "+e.message, "status-err"); }
-  finally{ btn.disabled = false; }
+    setStatus('AI changes applied and previews/pins refreshed.','status-ok');
+  }catch(e){setStatus('Applying AI preview failed: '+e.message,'status-err');}
+}
+async function applyAiEdit(){
+  // Backward-compatible one-click action: preview first, then apply only if preview succeeds.
+  await previewAiEdit();
+  if(state.aiPending) await applyAiPreview();
 }
 
 async function regenerateView(view){
@@ -1635,6 +1746,10 @@ async function generatePart(){
   btn.disabled = true;
   try{
     renderSvgGrid();
+    if(!state.pins.length){
+      setStatus('No pins are present — generating the pinout with AI first...','status-busy',true);
+      await aiGeneratePins();
+    }
     for(const view of VIEWS){
       setStatus(`Generating ${view} artwork...`, "status-busy", true);
       await generateArtworkForView(view, key, model);
